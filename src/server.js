@@ -95,8 +95,9 @@ async function decide(raw) {
 
 const server = http.createServer((req, res) => {
   const path = req.url.split('?')[0];
-  if (req.method === 'GET' && (path === '/health' || path === '/health/')) return send(res, 200, { status: 'ok' });
-  if (req.method === 'GET' && path === '/') return send(res, 200, { service: 'night-watch', status: 'ok' });
+  const read = req.method === 'GET' || req.method === 'HEAD'; // uptime monitors use HEAD
+  if (read && (path === '/health' || path === '/health/')) return send(res, 200, { status: 'ok' });
+  if (read && path === '/') return send(res, 200, { service: 'night-watch', status: 'ok' });
   if (req.method !== 'POST' || (path !== '/decide' && path !== '/decide/')) return send(res, 404, { error: 'NOT_FOUND' });
 
   const chunks = [];
