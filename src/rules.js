@@ -71,7 +71,8 @@ function runRules(ruleset, get) {
   let decision = 'APPROVE';
   for (const r of matched) if (SEVERITY[r.decision] > SEVERITY[decision]) decision = r.decision;
   const reasons = [];
-  for (const r of matched) if (r.reason !== 'NONE' && !reasons.includes(r.reason)) reasons.push(r.reason);
+  // Only the rules whose decision is the winning one give reasons (organisers' clarification).
+  for (const r of matched) if (r.decision === decision && r.reason !== 'NONE' && !reasons.includes(r.reason)) reasons.push(r.reason);
   return { decision, reasons: reasons.length ? reasons : ['NONE'], matched };
 }
 

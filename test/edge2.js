@@ -38,7 +38,7 @@ const bill = (acct, cid, amount) => ({ customer: cust(cid), account_id: acct, am
 const T = {
   cf: "Decline it as mule activity and don't check any further rules if the payee has been confirmed as a fraudster by the analysts.",
   hold: 'If the amount is 10000 Taka or more, hold it for the analysts as an account takeover and keep checking the rest.',
-  sim: "If the customer's SIM was swapped 60 minutes ago or less, decline it as an account takeover, freeze the account, and keep checking the rest.",
+  sim: "If the customer's SIM was swapped 60 minutes ago or less, decline it as a social engineering scam, freeze the account, and keep checking the rest.",
   off: 'If the sum of outgoing payments in the 60 minutes before this one is 1 Taka or more, decline it as card testing and keep checking the rest.',
   evt: 'If the place the event was made is "Nowhere", approve it with no fraud reason and keep checking the rest.',
   undef: 'If the risk score is 1 or more, decline it as mule activity and keep checking the rest.',
@@ -108,9 +108,10 @@ const config = (accounts, rules, extra = {}) => ({ night_start: ts(0), night_end
   expect('seq 13: new Dhaka hour -> capacity back', await post(A(13, 60, 'TRANSFER', tr('A-1', 'C-1', 11000, 'X-6'))), 200, { decision: 'HOLD', balance_after: 58000 });
   expectExact('seq 14: verdict on a future seq', await post(A(14, 61, 'ANALYST_VERDICT', { ref_seq: 99, verdict: 'LEGIT' })), 200, ACK);
 
-  // two matched rules: HOLD (continue) + DECLINE freeze -> DECLINE, reasons deduped, both ids
+  // two matched rules: HOLD as ATO (continue) + DECLINE as scam with freeze -> DECLINE; both ids,
+  // but only the winning (DECLINE) rules give reasons (organisers' clarification)
   await post(A(15, 65, 'SIM_SWAP', { customer: cust('C-1') }));
-  expect('seq 16: multi-match + freeze', await post(A(16, 70, 'TRANSFER', tr('A-1', 'C-1', 20000, 'X-7'))), 200, { decision: 'DECLINE', reason_codes: ['ACCOUNT_TAKEOVER'], matched_rules: ['R-HOLD', 'R-SIM'], actions: [{ type: 'FREEZE', account_id: 'A-1' }], balance_after: 58000, facts: { 'counterparty.confirmed_fraud': false, 'f.mins_since_sim_swap': 5 } });
+  expect('seq 16: multi-match, reasons from winning decision only + freeze', await post(A(16, 70, 'TRANSFER', tr('A-1', 'C-1', 20000, 'X-7'))), 200, { decision: 'DECLINE', reason_codes: ['SOCIAL_ENGINEERING_SCAM'], matched_rules: ['R-HOLD', 'R-SIM'], actions: [{ type: 'FREEZE', account_id: 'A-1' }], balance_after: 58000, facts: { 'counterparty.confirmed_fraud': false, 'f.mins_since_sim_swap': 5 } });
   expect('seq 17: credit into frozen', await post(A(17, 71, 'SALARY_CREDIT', { customer: cust('C-1'), account_id: 'A-1', amount: 1000, source: 'ACME' })), 200, { decision: 'APPROVE', reason_codes: ['NONE'], matched_rules: [], actions: [], balance_after: 59000 });
   expect('seq 18: frozen decline', await post(A(18, 72, 'BILL_PAY', bill('A-1', 'C-1', 10))), 200, { decision: 'DECLINE', reason_codes: ['ACCOUNT_FROZEN'], matched_rules: [], actions: [], balance_after: 59000 });
 
