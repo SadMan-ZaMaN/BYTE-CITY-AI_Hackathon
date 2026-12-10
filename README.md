@@ -60,5 +60,5 @@ All code was written during the contest (10 Dec 2026, 6–10 PM) and the team ca
 
 ## Team
 
-- Team: [team name]
-- Members: [names]
+- Team: Dekha Jabe
+- Members: Sk. Arib Rajin Shahan, Fatin Nehal Zubaeer, Sadman Zaman, Irfan Sadiq
