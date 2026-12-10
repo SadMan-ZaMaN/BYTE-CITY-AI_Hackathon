@@ -63,7 +63,7 @@ const normUndefined = (s) => s.replace(/"undefined\.[^"]*"/g, '"undefined.*"');
   const t0 = Date.now();
   let out;
   try {
-    out = await compileRuleset({ default: { decision: 'APPROVE', reason: 'NONE' }, rules }, Date.now() + 7000);
+    out = await compileRuleset({ default: { decision: 'APPROVE', reason: 'NONE' }, rules }, Date.now() + (Number(process.env.LLM_CHECK_MS) || 7000));
   } catch (e) {
     console.log('COMPILE FAILED:', e.message);
     return;
