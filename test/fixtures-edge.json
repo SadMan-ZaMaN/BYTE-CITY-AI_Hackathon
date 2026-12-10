@@ -1,5 +1,5 @@
 {
- "EDGE big decline freeze stop": {
+ "Decline it as mule activity, freeze the account, and don't check any further rules if the amount is 50000 Taka or more.": {
   "when": {
    "fact": "event.amount",
    "op": "gte",
@@ -10,7 +10,7 @@
   "freeze": true,
   "stop": true
  },
- "EDGE mid hold continue": {
+ "If the amount is 10000 Taka or more, hold it for the analysts as an account takeover and keep checking the rest.": {
   "when": {
    "fact": "event.amount",
    "op": "gte",

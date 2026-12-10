@@ -31,9 +31,9 @@ const transfer = (acct, cid, amount, extra = {}) => ({ customer: cust(cid), acco
   const start = env('SESSION_START', { config: { night_start: ts(0), night_end: ts(300), hold_capacity_per_hour: 1, gap_timeout_ms: 1500,
     accounts: [{ account_id: 'A-1', customer_id: 'C-1', balance: 100000 }, { account_id: 'A-2', customer_id: 'C-2', balance: 5000 }],
     rules: { version: 'E', default: { decision: 'APPROVE', reason: 'NONE' }, rules: [
-      { id: 'R-BIG', priority: 10, enabled: true, text: 'EDGE big decline freeze stop' },
-      { id: 'R-MID', priority: 20, enabled: true, text: 'EDGE mid hold continue' },
-      { id: 'R-OFF', priority: 5, enabled: false, text: 'EDGE disabled' },
+      { id: 'R-BIG', priority: 10, enabled: true, text: "Decline it as mule activity, freeze the account, and don't check any further rules if the amount is 50000 Taka or more." },
+      { id: 'R-MID', priority: 20, enabled: true, text: "If the amount is 10000 Taka or more, hold it for the analysts as an account takeover and keep checking the rest." },
+      { id: 'R-OFF', priority: 5, enabled: false, text: 'Decline it as card testing and keep checking the rest if the amount is 1 Taka or more.' },
     ] } } }, 0);
   expect('session start', await post(start), 200, { decision: 'ACK' });
   expect('duplicate session start', await post(start), 200, { decision: 'ACK' });
