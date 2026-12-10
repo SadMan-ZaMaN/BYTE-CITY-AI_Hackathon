@@ -1,10 +1,31 @@
 // Turns a ruleset's English rule texts into compiled rules using Gemini (free tier),
 // with an in-memory cache by text and deterministic checks of the outcome words.
 const SYSTEM_PROMPT = require('./prompt');
+const { FEATURES, BUILTINS, EVENT_KEYS } = require('./facts');
 
 const API_KEY = process.env.GEMINI_API_KEY || '';
-const MODELS = (process.env.GEMINI_MODELS || 'gemini-2.5-flash,gemini-2.5-flash-lite')
+// First model is the most accurate; later ones are faster fallbacks.
+const MODELS = (process.env.GEMINI_MODELS || 'gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest')
   .split(',').map((m) => m.trim()).filter(Boolean);
+const THINKING_LEVEL = process.env.GEMINI_THINKING_LEVEL || 'low'; // used for non-lite Gemini 3 models
+const PRIMARY_CAP_MS = Number(process.env.GEMINI_PRIMARY_CAP_MS) || 4500;
+
+// Repairs keyword names the model wrote without their prefix (e.g. "senders_15m" -> "f.senders_15m").
+function fixFact(name) {
+  if (typeof name !== 'string') return name;
+  if (name.startsWith('event.') || name.startsWith('undefined.') || BUILTINS.has(name) || FEATURES[name]) return name;
+  if (FEATURES['f.' + name]) return 'f.' + name;
+  if (EVENT_KEYS.has(name)) return 'event.' + name;
+  if (name.startsWith('f.') && EVENT_KEYS.has(name.slice(2))) return 'event.' + name.slice(2);
+  return name;
+}
+function fixCond(c) {
+  if (!c || typeof c !== 'object') return c;
+  if (Array.isArray(c.all)) return { all: c.all.map(fixCond) };
+  if (Array.isArray(c.any)) return { any: c.any.map(fixCond) };
+  if (c.not !== undefined) return { not: fixCond(c.not) };
+  return { ...c, fact: fixFact(c.fact) };
+}
 
 const OPS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in', 'contains_any', 'is_missing']);
 const DECISIONS = new Set(['APPROVE', 'HOLD', 'DECLINE']);
@@ -75,16 +96,18 @@ function finalize(text, llm) {
   const reason = o.reason || llm.reason;
   const stop = o.stop !== undefined ? o.stop : !!llm.stop;
   const freeze = decision === 'DECLINE' && (o.freezeWord || (!!llm.freeze && o.freezeWord));
-  if (!DECISIONS.has(decision) || !REASONS.has(reason) || !validCond(llm.when)) throw new Error('invalid compiled rule');
-  return { when: llm.when, decision, reason, freeze, stop };
+  const when = fixCond(llm.when);
+  if (!DECISIONS.has(decision) || !REASONS.has(reason) || !validCond(when)) throw new Error('invalid compiled rule');
+  return { when, decision, reason, freeze, stop };
 }
 
 // ---- Gemini ------------------------------------------------------------------
-async function callGemini(model, rules, deadline) {
-  const remaining = deadline - Date.now();
+async function callGemini(model, rules, deadline, capMs = Infinity) {
+  const remaining = Math.min(deadline - Date.now(), capMs);
   if (remaining < 500) throw new Error('no time left');
   const generationConfig = { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 8192 };
   if (/2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  else if (!/lite/.test(model) && THINKING_LEVEL !== 'none') generationConfig.thinkingConfig = { thinkingLevel: THINKING_LEVEL };
   const body = {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts: [{ text: 'Translate these rules:\n' + JSON.stringify(rules) }] }],
@@ -113,7 +136,8 @@ async function compileTexts(items, deadline) {
     const model = MODELS[attempt % MODELS.length];
     try {
       const t0 = Date.now();
-      const list = await callGemini(model, items.map((x) => ({ id: x.id, text: x.text })), deadline);
+      const cap = attempt === 0 && MODELS.length > 1 ? PRIMARY_CAP_MS : Infinity;
+      const list = await callGemini(model, items.map((x) => ({ id: x.id, text: x.text })), deadline, cap);
       const byId = new Map(list.map((x) => [x.id, x]));
       const out = items.map((x) => finalize(x.text, byId.get(x.id) || {}));
       console.log(`compiled ${items.length} rule(s) with ${model} in ${Date.now() - t0} ms`);
