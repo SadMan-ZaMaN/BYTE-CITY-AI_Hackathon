@@ -45,13 +45,16 @@ async function pump(s) {
     s.busy = false;
   }
   if (s.pending.size > 0 && !s.gapTimer && !s.ended) {
+    // The missing seq has been missing since the first buffered (later) event arrived.
+    let since = Infinity;
+    for (const p of s.pending.values()) since = Math.min(since, p.arrived);
     s.gapTimer = setTimeout(() => {
       s.gapTimer = null;
       if (s.busy || s.pending.has(s.nextSeq)) return pump(s);
       const lowest = Math.min(...s.pending.keys());
       if (lowest > s.nextSeq) s.nextSeq = lowest; // give up every missing seq below it
       pump(s);
-    }, s.gapMs);
+    }, Math.max(0, since + s.gapMs - Date.now()));
   }
 }
 
@@ -88,7 +91,7 @@ async function decide(raw) {
 
   let resolve;
   const promise = new Promise((r) => (resolve = r));
-  s.pending.set(ev.seq, { ev, key, promise, resolve, deadline: Date.now() + REQUEST_BUDGET_MS });
+  s.pending.set(ev.seq, { ev, key, promise, resolve, arrived: Date.now(), deadline: Date.now() + REQUEST_BUDGET_MS });
   pump(s);
   return promise;
 }

@@ -1,0 +1,30 @@
+{
+ "Decline it as mule activity and don't check any further rules if the payee has been confirmed as a fraudster by the analysts.": {
+  "when": { "fact": "counterparty.confirmed_fraud", "op": "eq", "value": true },
+  "decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": false, "stop": true
+ },
+ "If the amount is 10000 Taka or more, hold it for the analysts as an account takeover and keep checking the rest.": {
+  "when": { "fact": "event.amount", "op": "gte", "value": 10000 },
+  "decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": false, "stop": false
+ },
+ "If the customer's SIM was swapped 60 minutes ago or less, decline it as an account takeover, freeze the account, and keep checking the rest.": {
+  "when": { "fact": "f.mins_since_sim_swap", "op": "lte", "value": 60 },
+  "decision": "DECLINE", "reason": "ACCOUNT_TAKEOVER", "freeze": true, "stop": false
+ },
+ "If the sum of outgoing payments in the 60 minutes before this one is 1 Taka or more, decline it as card testing and keep checking the rest.": {
+  "when": { "fact": "f.out_sum_60m", "op": "gte", "value": 1 },
+  "decision": "DECLINE", "reason": "CARD_TESTING", "freeze": false, "stop": false
+ },
+ "If the place the event was made is \"Nowhere\", approve it with no fraud reason and keep checking the rest.": {
+  "when": { "fact": "event.geo", "op": "eq", "value": "Nowhere" },
+  "decision": "APPROVE", "reason": "NONE", "freeze": false, "stop": false
+ },
+ "If the risk score is 1 or more, decline it as mule activity and keep checking the rest.": {
+  "when": { "fact": "undefined.risk_score", "op": "gte", "value": 1 },
+  "decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": false, "stop": false
+ },
+ "Decline it as a social engineering scam and don't check any further rules if the payee has been confirmed as a fraudster by the analysts.": {
+  "when": { "fact": "counterparty.confirmed_fraud", "op": "eq", "value": true },
+  "decision": "DECLINE", "reason": "SOCIAL_ENGINEERING_SCAM", "freeze": false, "stop": true
+ }
+}

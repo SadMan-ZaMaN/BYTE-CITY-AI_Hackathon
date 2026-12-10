@@ -43,6 +43,11 @@ node test/replay.js path/to/Night_Watch_Night_0.json
 COMPILE_FIXTURES=test/fixtures-edge.json npm start
 node test/edge.js
 
+# More edge cases (INTERNAL transfers with LEGIT/FRAUD verdicts, confirmed-fraud payees, hold capacity
+# per Dhaka hour, multi-rule matches, duplicates after RULES_UPDATE, several gaps at once, isolation):
+COMPILE_FIXTURES=test/fixtures-edge2.json npm start
+node test/edge2.js
+
 # Rush hour: 30 concurrent withdrawals on one account, sent in random order:
 node test/rush.js
 
