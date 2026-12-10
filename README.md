@@ -9,7 +9,7 @@ Byte City AI Hackathon (RUET CSE Fest 2K27), Mission 01. An HTTP service that re
 
 - Node.js 20+ with only the built-in `http` module. There are no npm dependencies.
 - In-memory state per `session_id`.
-- Google Gemini API (free tier, `gemini-2.5-flash` with `gemini-2.5-flash-lite` as fallback) translates the English rule texts into the rule language.
+- Google Gemini API (free tier: `gemini-3.5-flash` with low thinking, falling back to `gemini-3.5-flash-lite`) translates the English rule texts into the rule language.
 - Hosted on Render (free web service).
 
 ## How it works
@@ -50,7 +50,7 @@ npm run llm-check
 ## AI tools used
 
 - **Claude Code (Anthropic, Claude Opus 5.5):** coding assistant. Helped read the spec, design the architecture and write the code and tests during the contest window.
-- **Google Gemini API (gemini-2.5-flash / flash-lite):** used at runtime to translate the risk desk's English rules into the rule language.
+- **Google Gemini API (gemini-3.5-flash / gemini-3.5-flash-lite):** used at runtime to translate the risk desk's English rules into the rule language.
 - **ChatGPT (OpenAI):** general preparation before the contest (no code).
 
 All code was written during the contest (10 Dec 2026, 6–10 PM) and the team can explain it.
