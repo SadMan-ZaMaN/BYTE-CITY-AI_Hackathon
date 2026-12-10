@@ -1,0 +1,24 @@
+{
+ "EDGE big decline freeze stop": {
+  "when": {
+   "fact": "event.amount",
+   "op": "gte",
+   "value": 50000
+  },
+  "decision": "DECLINE",
+  "reason": "MULE_ACTIVITY",
+  "freeze": true,
+  "stop": true
+ },
+ "EDGE mid hold continue": {
+  "when": {
+   "fact": "event.amount",
+   "op": "gte",
+   "value": 10000
+  },
+  "decision": "HOLD",
+  "reason": "ACCOUNT_TAKEOVER",
+  "freeze": false,
+  "stop": false
+ }
+}
