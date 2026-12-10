@@ -5,7 +5,7 @@ const { FEATURES, BUILTINS, EVENT_KEYS } = require('./facts');
 
 const API_KEY = process.env.GEMINI_API_KEY || '';
 // First model is the most accurate; later ones are faster fallbacks.
-const MODELS = (process.env.GEMINI_MODELS || 'gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest')
+const MODELS = (process.env.GEMINI_MODELS || 'gemini-3.5-flash,gemini-3-flash-preview,gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-flash-latest,gemini-3.7-flash,gemini-3.8-flash,gemini-3.6-flash')
   .split(',').map((m) => m.trim()).filter(Boolean);
 const THINKING_LEVEL = process.env.GEMINI_THINKING_LEVEL || 'low'; // used for non-lite Gemini 3 models
 const PRIMARY_CAP_MS = Number(process.env.GEMINI_PRIMARY_CAP_MS) || 4500;
@@ -119,7 +119,12 @@ async function callGemini(model, rules, deadline, capMs = Infinity) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(remaining),
   });
-  if (!r.ok) throw new Error(`${model} HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) {
+    const t = await r.text();
+    const err = new Error(`${model} HTTP ${r.status}: ${t.slice(0, 160)}`);
+    err.body = t;
+    throw err;
+  }
   const data = await r.json();
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   const json = JSON.parse(text.replace(/^```(json)?|```$/g, '').trim());
@@ -128,15 +133,39 @@ async function callGemini(model, rules, deadline, capMs = Infinity) {
   return list;
 }
 
-// Compiles uncached texts in one request; tries each model in turn until the deadline.
+// Free-tier limits are per model per minute, so rotate across a pool of models and
+// skip a model while it is rate-limited (429) or overloaded (503).
+const cooldown = new Map(); // model -> time it can be used again
+function markCooldown(model, err) {
+  const m = /HTTP (\d+)/.exec(err.message || "");
+  const code = m ? Number(m[1]) : 0;
+  let ms = 0;
+  if (code === 429) {
+    const d = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(err.body || "");
+    ms = d ? Math.ceil(Number(d[1]) * 1000) : 30000;
+  } else if (code === 503) ms = 15000;
+  else if (code === 404 || code === 400 || code === 403) ms = 3600000;
+  if (ms) cooldown.set(model, Date.now() + ms);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function compileTexts(items, deadline) {
-  if (!API_KEY) throw new Error('GEMINI_API_KEY is not set');
+  if (!API_KEY) throw new Error("GEMINI_API_KEY is not set");
   let lastErr;
-  for (let attempt = 0; attempt < MODELS.length * 2; attempt++) {
-    const model = MODELS[attempt % MODELS.length];
+  let tries = 0;
+  while (Date.now() < deadline - 500 && tries < 12) {
+    const now = Date.now();
+    const model = MODELS.find((m) => !(cooldown.get(m) > now));
+    if (!model) {
+      const next = Math.min(...MODELS.map((m) => cooldown.get(m) || 0));
+      if (next > deadline - 1000) break;
+      await sleep(Math.max(200, next - Date.now()));
+      continue;
+    }
+    tries++;
     try {
       const t0 = Date.now();
-      const cap = attempt === 0 && MODELS.length > 1 ? PRIMARY_CAP_MS : Infinity;
+      const cap = /lite/.test(model) ? 8000 : PRIMARY_CAP_MS;
       const list = await callGemini(model, items.map((x) => ({ id: x.id, text: x.text })), deadline, cap);
       const byId = new Map(list.map((x) => [x.id, x]));
       const out = items.map((x) => finalize(x.text, byId.get(x.id) || {}));
@@ -144,11 +173,12 @@ async function compileTexts(items, deadline) {
       return out;
     } catch (e) {
       lastErr = e;
-      console.error(`compile attempt ${attempt + 1} (${model}) failed: ${e.message}`);
-      if (deadline - Date.now() < 800) break;
+      markCooldown(model, e);
+      if (!/HTTP \d+/.test(e.message)) cooldown.set(model, Date.now() + 5000); // timeout / bad output: try another model first
+      console.error(`compile attempt ${tries} (${model}) failed: ${(e.message || "").slice(0, 120)}`);
     }
   }
-  throw lastErr || new Error('compile failed');
+  throw lastErr || new Error("compile failed: no model available");
 }
 
 // Returns [{id, priority, enabled, when, decision, reason, freeze, stop}] or throws.

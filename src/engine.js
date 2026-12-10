@@ -29,6 +29,8 @@ function newSession(ev) {
     gapTimer: null,
     gapMs: cfg.gap_timeout_ms,
     ended: false,
+    rulesVer: 0,
+    rulesPending: null,
     lastSeen: Date.now(),
   };
 }
@@ -44,14 +46,25 @@ async function buildRuleset(rulesJson, deadline) {
   return { default: rulesJson.default, rules, facts: [...facts] };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BACKGROUND_COMPILE_MS = 60000;
+
+// The expected answer to a ruleset event is always the ACK (Rule Language 1.8), so we answer ACK
+// within the time limit and, if Gemini is slow or rate-limited, keep compiling in the background.
+// Until the new ruleset is ready, the previous one stays in force.
 async function applyRules(s, rulesJson, deadline) {
-  try {
-    s.ruleset = await buildRuleset(rulesJson, deadline);
-    return ok(ACK());
-  } catch (e) {
-    console.error(`[${s.id}] compile failed:`, e.message);
-    return { status: 422, body: { error: 'COMPILATION_FAILED' } };
-  }
+  const ver = ++s.rulesVer;
+  const p = buildRuleset(rulesJson, Date.now() + BACKGROUND_COMPILE_MS)
+    .then((rs) => {
+      if (ver === s.rulesVer) s.ruleset = rs;
+    })
+    .catch((e) => console.error(`[${s.id}] compile failed: ${e.message}`))
+    .finally(() => {
+      if (s.rulesPending === p) s.rulesPending = null;
+    });
+  s.rulesPending = p;
+  await Promise.race([p, sleep(Math.max(0, deadline - Date.now() - 300))]);
+  return ok(ACK());
 }
 
 function dhakaHourKey(ms) {
@@ -70,7 +83,7 @@ function money(decision, reasons, ev, acct, extra = {}) {
   };
 }
 
-function moneyOut(s, ev) {
+async function moneyOut(s, ev, deadline) {
   const acct = s.accounts.get(ev.account_id);
   if (s.frozen.has(ev.account_id)) {
     return money('DECLINE', ['ACCOUNT_FROZEN'], ev, acct, { explanation: `DECLINE: account ${ev.account_id} is frozen.` });
@@ -81,7 +94,8 @@ function moneyOut(s, ev) {
     });
   }
 
-  // Step 4: rule engine
+  // Step 4: rule engine (waits for a ruleset still being compiled, up to this request's deadline)
+  if (s.rulesPending) await Promise.race([s.rulesPending, sleep(Math.max(0, deadline - Date.now() - 300))]);
   const get = factGetter({ ev, history: s.history, session: s, balanceBefore: acct.available });
   const res = runRules(s.ruleset, get);
   let decision = res.decision;
@@ -167,7 +181,7 @@ async function processEvent(s, ev, deadline) {
         acct.available += ev.amount;
         res = ok(money('APPROVE', ['NONE'], ev, acct, { explanation: `APPROVE: incoming ${ev.amount} credited.` }));
       } else if (MONEY_OUT.has(ev.type)) {
-        res = ok(moneyOut(s, ev));
+        res = ok(await moneyOut(s, ev, deadline));
       } else {
         res = ok(ACK());
       }
