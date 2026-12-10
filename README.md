@@ -9,7 +9,7 @@ Byte City AI Hackathon (RUET CSE Fest 2K27), Mission 01. An HTTP service that re
 
 - Node.js 20+ with only the built-in `http` module. There are no npm dependencies.
 - In-memory state per `session_id`.
-- Google Gemini API (free tier) translates the English rule texts into the rule language. Free-tier limits are per model per minute, so the service rotates across a pool of Gemini models (`gemini-3.5-flash`, `gemini-3-flash-preview`, `gemini-3.5-flash-lite`, ...) and skips any model that is rate-limited or overloaded until its cooldown ends.
+- Google Gemini API (free tier) translates the English rule texts into the rule language. Free-tier limits are per model (per minute and per day) and per project, so the service rotates across a pool of Gemini models and across several API keys (`GEMINI_API_KEYS`) (`gemini-3.5-flash`, `gemini-3-flash-preview`, `gemini-3.5-flash-lite`, ...) and skips any model that is rate-limited or overloaded until its cooldown ends.
 - Hosted on Render (free web service).
 
 ## How it works

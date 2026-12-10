@@ -3,10 +3,15 @@
 const SYSTEM_PROMPT = require('./prompt');
 const { FEATURES, BUILTINS, EVENT_KEYS } = require('./facts');
 
-const API_KEY = process.env.GEMINI_API_KEY || '';
+// One or more API keys (GEMINI_API_KEY and/or comma-separated GEMINI_API_KEYS). Free-tier limits are
+// per project, so each key from a different account adds its own quota.
+const KEYS = [...new Set([process.env.GEMINI_API_KEY, ...(process.env.GEMINI_API_KEYS || '').split(',')]
+  .map((k) => (k || '').trim()).filter(Boolean))];
 // First model is the most accurate; later ones are faster fallbacks.
 const MODELS = (process.env.GEMINI_MODELS || 'gemini-3.5-flash,gemini-3-flash-preview,gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-flash-latest,gemini-3.7-flash,gemini-3.8-flash,gemini-3.6-flash')
   .split(',').map((m) => m.trim()).filter(Boolean);
+// Each (model, key) pair is rate-limited separately. Prefer the best model on every key first.
+const SLOTS = MODELS.flatMap((model) => KEYS.map((key, i) => ({ model, key, id: `k${i + 1}/${model}` })));
 const THINKING_LEVEL = process.env.GEMINI_THINKING_LEVEL || 'low'; // used for non-lite Gemini 3 models
 const PRIMARY_CAP_MS = Number(process.env.GEMINI_PRIMARY_CAP_MS) || 4500;
 
@@ -102,7 +107,7 @@ function finalize(text, llm) {
 }
 
 // ---- Gemini ------------------------------------------------------------------
-async function callGemini(model, rules, deadline, capMs = Infinity) {
+async function callGemini(model, apiKey, rules, deadline, capMs = Infinity) {
   const remaining = Math.min(deadline - Date.now(), capMs);
   if (remaining < 500) throw new Error('no time left');
   const generationConfig = { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 8192 };
@@ -115,7 +120,7 @@ async function callGemini(model, rules, deadline, capMs = Infinity) {
   };
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': API_KEY },
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(remaining),
   });
@@ -136,46 +141,51 @@ async function callGemini(model, rules, deadline, capMs = Infinity) {
 // Free-tier limits are per model per minute, so rotate across a pool of models and
 // skip a model while it is rate-limited (429) or overloaded (503).
 const cooldown = new Map(); // model -> time it can be used again
-function markCooldown(model, err) {
+// Cools down the slot that failed. Problems of the model (overloaded, missing, slow) cool it on every key;
+// a bad key cools every model on that key.
+function markCooldown(slot, err) {
   const m = /HTTP (\d+)/.exec(err.message || "");
   const code = m ? Number(m[1]) : 0;
-  let ms = 0;
+  const until = (ms) => Date.now() + ms;
+  const setAll = (pred, ms) => { for (const s of SLOTS) if (pred(s)) cooldown.set(s.id, Math.max(cooldown.get(s.id) || 0, until(ms))); };
   if (code === 429) {
     const d = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(err.body || "");
-    ms = d ? Math.ceil(Number(d[1]) * 1000) : 30000;
-  } else if (code === 503) ms = 15000;
-  else if (code === 404 || code === 400 || code === 403) ms = 3600000;
-  if (ms) cooldown.set(model, Date.now() + ms);
+    cooldown.set(slot.id, until(d ? Math.ceil(Number(d[1]) * 1000) : 30000));
+  } else if ((code === 400 || code === 401 || code === 403) && /API[_ ]?key|PERMISSION_DENIED|UNAUTHENTICATED/i.test(err.body || "")) {
+    setAll((s) => s.key === slot.key, 3600000);
+  } else if (code === 503) setAll((s) => s.model === slot.model, 15000);
+  else if (code === 404 || code === 400 || code === 403) setAll((s) => s.model === slot.model, 3600000);
+  else if (!code) setAll((s) => s.model === slot.model, 5000); // timeout / bad output: try another model first
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function compileTexts(items, deadline) {
-  if (!API_KEY) throw new Error("GEMINI_API_KEY is not set");
+  if (!KEYS.length) throw new Error("GEMINI_API_KEY is not set");
   let lastErr;
   let tries = 0;
-  while (Date.now() < deadline - 500 && tries < 12) {
+  while (Date.now() < deadline - 500 && tries < 12 + SLOTS.length) {
     const now = Date.now();
-    const model = MODELS.find((m) => !(cooldown.get(m) > now));
-    if (!model) {
-      const next = Math.min(...MODELS.map((m) => cooldown.get(m) || 0));
+    const slot = SLOTS.find((s) => !(cooldown.get(s.id) > now));
+    if (!slot) {
+      const next = Math.min(...SLOTS.map((s) => cooldown.get(s.id) || 0));
       if (next > deadline - 1000) break;
       await sleep(Math.max(200, next - Date.now()));
       continue;
     }
+    const model = slot.model;
     tries++;
     try {
       const t0 = Date.now();
       const cap = /lite/.test(model) ? 8000 : PRIMARY_CAP_MS;
-      const list = await callGemini(model, items.map((x) => ({ id: x.id, text: x.text })), deadline, cap);
+      const list = await callGemini(model, slot.key, items.map((x) => ({ id: x.id, text: x.text })), deadline, cap);
       const byId = new Map(list.map((x) => [x.id, x]));
       const out = items.map((x) => finalize(x.text, byId.get(x.id) || {}));
-      console.log(`compiled ${items.length} rule(s) with ${model} in ${Date.now() - t0} ms`);
+      console.log(`compiled ${items.length} rule(s) with ${slot.id} in ${Date.now() - t0} ms`);
       return out;
     } catch (e) {
       lastErr = e;
-      markCooldown(model, e);
-      if (!/HTTP \d+/.test(e.message)) cooldown.set(model, Date.now() + 5000); // timeout / bad output: try another model first
-      console.error(`compile attempt ${tries} (${model}) failed: ${(e.message || "").slice(0, 120)}`);
+      markCooldown(slot, e);
+      console.error(`compile attempt ${tries} (${slot.id}) failed: ${(e.message || "").slice(0, 120)}`);
     }
   }
   throw lastErr || new Error("compile failed: no model available");
